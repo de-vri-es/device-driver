@@ -50,7 +50,7 @@ pub fn create_device(item: TokenStream) -> TokenStream {
                 .into()
         }
         GenerationType::Manifest(path) => {
-            let result: Result<String, syn::Error> =
+            let result: Result<TokenStream, syn::Error> =
                 (|| {
                     let mut path = PathBuf::from(path.value());
                     if path.is_relative() {
@@ -77,7 +77,7 @@ pub fn create_device(item: TokenStream) -> TokenStream {
                         syn::Error::new(Span::call_site(), "Manifest file has no file extension"),
                     )?;
 
-                    match extension.deref() {
+                    let tokens = match extension.deref() {
                         #[cfg(feature = "json")]
                         "json" => Ok(device_driver_generation::transform_json(
                             &file_contents,
@@ -122,11 +122,21 @@ pub fn create_device(item: TokenStream) -> TokenStream {
                             Span::call_site(),
                             format!("Unknown manifest file extension: '{unknown}'"),
                         )),
-                    }
+                    }?;
+
+                    let mut tokens: TokenStream = tokens.parse().unwrap();
+                    // Add a dependency on the manifest file, tracked by the compiler itself.
+                    // The unwrap can't fail: `manifest_dir` is created from a String (`std::env::var()` returns a String), and the input path comes from a string literal.
+                    let path = path.as_os_str().to_str().unwrap();
+                    tokens.extend(TokenStream::from(quote::quote! {
+                        const _: &[u8] = ::core::include_bytes!(#path);
+                    }));
+
+                    Ok(tokens)
                 })();
 
             match result {
-                Ok(tokens) => tokens.parse().unwrap(),
+                Ok(tokens) => tokens,
                 Err(e) => e.into_compile_error().into(),
             }
         }
